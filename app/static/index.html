@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10243a"><title>Ly Tech Solutions | Atendimento</title>
+  <style>
+    :root { color-scheme: light; font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; color: #172b3d; background: #edf2f6; }
+    * { box-sizing: border-box; } body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 20px; }
+    .chat { width: min(100%, 480px); height: min(760px, calc(100vh - 40px)); min-height: 500px; display:flex; flex-direction:column; overflow:hidden; border-radius:20px; background:#fff; box-shadow:0 20px 60px #10243a20; }
+    header { display:flex; align-items:center; gap:12px; padding:18px 20px; color:#fff; background:#10243a; }
+    .logo { width:42px; height:42px; display:grid; place-items:center; border-radius:13px; color:#10243a; background:#8ce0d0; font-weight:800; }
+    header h1 { margin:0; font-size:16px; } header p { margin:4px 0 0; color:#bfd0dd; font-size:12px; }
+    #status { display:none; padding:9px 14px; text-align:center; background:#e8f6f3; color:#176b73; font-size:12px; }
+    #messages { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:12px; padding:20px; background:#f7f9fb; }
+    .bubble { max-width:86%; white-space:pre-wrap; overflow-wrap:anywhere; padding:12px 14px; border-radius:16px; line-height:1.45; font-size:14px; }
+    .bot,.atendente { align-self:flex-start; background:#fff; border:1px solid #e4eaf0; border-bottom-left-radius:5px; }
+    .user { align-self:flex-end; color:#fff; background:#176b73; border-bottom-right-radius:5px; }
+    form { display:flex; gap:9px; padding:14px; border-top:1px solid #e8edf1; }
+    input { flex:1; min-width:0; border:1px solid #d4dde5; border-radius:12px; padding:12px 14px; font:inherit; outline:none; }
+    input:focus { border-color:#176b73; box-shadow:0 0 0 3px #176b731a; }
+    button { border:0; border-radius:12px; padding:0 18px; color:white; background:#176b73; font:inherit; font-weight:650; cursor:pointer; }
+    button:disabled { opacity:.55; cursor:wait; } #restart { display:block; margin:0 auto 12px; padding:10px 16px; }
+    .note { padding:0 16px 12px; color:#71808d; text-align:center; font-size:11px; }
+    @media(max-width:520px) { body{padding:0} .chat{width:100%;height:100dvh;min-height:0;border-radius:0} }
+  </style>
+</head>
+<body>
+  <main class="chat" aria-label="Chat de atendimento da Ly Tech">
+    <header><div class="logo" aria-hidden="true">LY</div><div><h1>Ly Tech Solutions</h1><p>Assistente virtual · Atendimento</p></div></header>
+    <div id="status" role="status"></div>
+    <section id="messages" aria-live="polite" aria-label="Mensagens"></section>
+    <form id="form"><input id="text" type="text" maxlength="2000" placeholder="Digite sua mensagem..." autocomplete="off" aria-label="Sua mensagem"><button id="send" type="submit">Enviar</button></form>
+    <button id="restart" type="button" hidden>Iniciar nova conversa</button>
+    <div class="note">Conversas automáticas inativas são encerradas após 30 minutos.</div>
+  </main>
+<script>
+  const box = document.querySelector('#messages');
+  const form = document.querySelector('#form');
+  const input = document.querySelector('#text');
+  const button = document.querySelector('#send');
+  const restart = document.querySelector('#restart');
+  const statusLine = document.querySelector('#status');
+  const IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+  let sessionId = localStorage.getItem('lytech_session_id');
+  let idleTimer;
+  let seenIds = new Set();
+  let pendingLocalMessages = [];
+  let busy = false;
+
+  function addMessage(text, sender) {
+    if (!text) return;
+    const item = document.createElement('div');
+    item.className = `bubble ${sender === 'usuario' ? 'user' : sender === 'atendente' ? 'atendente' : 'bot'}`;
+    item.textContent = text;
+    box.append(item);
+    box.scrollTop = box.scrollHeight;
+  }
+  async function request(url, options) {
+    const response = await fetch(url, options);
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.detail || 'Não foi possível concluir a solicitação.');
+    return data;
+  }
+  function showEnded() {
+    clearTimeout(idleTimer);
+    input.disabled = true; button.disabled = true; restart.hidden = false;
+    statusLine.textContent = 'Esta conversa foi encerrada. Você pode iniciar uma nova.';
+    statusLine.style.display = 'block';
+  }
+  function showHandoff(status) {
+    clearTimeout(idleTimer);
+    input.disabled = false; button.disabled = busy; restart.hidden = true;
+    statusLine.textContent = status === 'em_atendimento'
+      ? 'Você está conversando com uma pessoa da equipe. O bot está pausado.'
+      : 'Sua conversa está aguardando a equipe. Você pode continuar escrevendo por aqui.';
+    statusLine.style.display = 'block';
+  }
+  function showBot() {
+    input.disabled = false; button.disabled = busy; restart.hidden = true;
+    statusLine.style.display = 'none';
+  }
+  function resetIdleTimer(delay = IDLE_TIMEOUT_MS) {
+    clearTimeout(idleTimer);
+    if (!input.disabled && sessionId) idleTimer = setTimeout(endForInactivity, Math.max(0, delay));
+  }
+  async function syncHistory(initial = false) {
+    if (!sessionId) return;
+    const history = await request(`/conversa/${encodeURIComponent(sessionId)}/mensagens`);
+    for (const item of history.mensagens) {
+      if (seenIds.has(item.id)) continue;
+      seenIds.add(item.id);
+      if (item.remetente === 'usuario') {
+        const pendingIndex = pendingLocalMessages.indexOf(item.mensagem);
+        if (pendingIndex >= 0) pendingLocalMessages.splice(pendingIndex, 1);
+        else addMessage(item.mensagem, item.remetente);
+      } else {
+        addMessage(item.mensagem, item.remetente);
+      }
+    }
+    if (!history.ativa) showEnded();
+    else if (history.status === 'aguardando_atendente' || history.status === 'em_atendimento') showHandoff(history.status);
+    else { showBot(); resetIdleTimer(history.tempo_restante_segundos * 1000); }
+  }
+  async function endForInactivity() {
+    if (!sessionId || input.disabled) return;
+    try {
+      const result = await request('/conversa/encerrar', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({session_id:sessionId})
+      });
+      addMessage(result.mensagem, 'bot');
+      if (result.encerrada) showEnded();
+      else showHandoff('aguardando_atendente');
+    } catch (error) {
+      addMessage('A conversa expirou. Inicie uma nova conversa para continuar.', 'bot');
+      showEnded();
+    }
+  }
+  async function startNewConversation() {
+    try {
+      busy = true; button.disabled = true;
+      const data = await request('/conversa/iniciar', {method:'POST'});
+      sessionId = data.session_id; localStorage.setItem('lytech_session_id', sessionId);
+      box.replaceChildren(); seenIds = new Set(); pendingLocalMessages = [];
+      input.value = ''; input.disabled = false; restart.hidden = true;
+      await syncHistory(true); input.focus();
+    } catch (error) { addMessage(error.message, 'bot'); }
+    finally { busy = false; if (!input.disabled) button.disabled = false; }
+  }
+  async function start() {
+    try {
+      if (sessionId) await syncHistory(true);
+      else await startNewConversation();
+    } catch (error) {
+      localStorage.removeItem('lytech_session_id'); sessionId = null;
+      addMessage('Não consegui carregar a conversa. Inicie uma nova conversa para tentar novamente.', 'bot');
+      restart.hidden = false;
+    }
+  }
+  restart.addEventListener('click', startNewConversation);
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const mensagem = input.value.trim();
+    if (!mensagem || !sessionId || busy || input.disabled) return;
+    addMessage(mensagem, 'usuario'); pendingLocalMessages.push(mensagem); input.value='';
+    busy = true; button.disabled = true;
+    try {
+      await request('/conversa/responder', {
+        method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({session_id:sessionId, mensagem})
+      });
+      await syncHistory();
+    } catch (error) { addMessage(error.message, 'bot'); }
+    finally { busy = false; if (!input.disabled) button.disabled = false; input.focus(); }
+  });
+  start();
+  setInterval(() => { if (sessionId) syncHistory().catch(() => {}); }, 3000);
+</script>
+</body>
+</html>

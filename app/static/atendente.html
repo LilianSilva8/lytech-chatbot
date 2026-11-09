@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Atendimento da equipe | Ly Tech</title>
+  <style>
+    :root { font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; color: #172b3d; background: #eef2f6; }
+    * { box-sizing: border-box; }
+    body { margin: 0; height: 100vh; }
+    header { height: 64px; display:flex; align-items:center; justify-content:space-between; padding:0 22px; color:white; background:#10243a; }
+    header h1 { font-size:17px; margin:0; } header span { color:#c9d5df; font-size:13px; }
+    main { display:grid; grid-template-columns:330px 1fr; height:calc(100vh - 64px); }
+    aside { overflow:auto; border-right:1px solid #d9e1e8; background:white; }
+    .aside-title { padding:18px; font-weight:700; display:flex; justify-content:space-between; }
+    #list { display:flex; flex-direction:column; }
+    .conversation { border:0; border-top:1px solid #edf0f3; padding:14px 16px; text-align:left; background:white; cursor:pointer; color:inherit; }
+    .conversation:hover,.conversation.selected { background:#eef8f7; }
+    .conversation strong { display:block; margin-bottom:5px; }
+    .conversation small { display:block; color:#687987; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .pill { display:inline-block; margin-top:8px; padding:3px 8px; border-radius:12px; color:#176b73; background:#e0f4f0; font-size:11px; }
+    #empty { margin:auto; color:#71808d; text-align:center; padding:24px; }
+    #panel { display:flex; flex-direction:column; min-width:0; }
+    #detail { display:none; height:100%; flex-direction:column; }
+    .toolbar { padding:13px 18px; background:white; border-bottom:1px solid #d9e1e8; display:flex; align-items:center; justify-content:space-between; gap:12px; }
+    .toolbar button { border:1px solid #d4dde5; border-radius:9px; padding:8px 11px; background:white; cursor:pointer; }
+    .toolbar .close { color:#9c3535; }
+    #messages { flex:1; overflow:auto; display:flex; flex-direction:column; gap:10px; padding:20px; }
+    .bubble { max-width:min(75%,650px); padding:11px 14px; border-radius:14px; white-space:pre-wrap; overflow-wrap:anywhere; background:white; box-shadow:0 2px 8px #10243a0a; }
+    .bubble.usuario { align-self:flex-start; } .bubble.bot,.bubble.atendente { align-self:flex-end; color:white; background:#176b73; }
+    #reply-form { display:flex; gap:10px; padding:14px; background:white; border-top:1px solid #d9e1e8; }
+    #reply { flex:1; min-width:0; padding:12px; border:1px solid #d4dde5; border-radius:10px; font:inherit; }
+    #reply-form button { border:0; padding:0 18px; color:white; background:#176b73; border-radius:10px; font:inherit; cursor:pointer; }
+    @media(max-width:700px) { main { grid-template-columns:1fr; } aside { height:38vh; border-right:0; border-bottom:1px solid #d9e1e8; } #panel { height:calc(62vh - 64px); } }
+  </style>
+</head>
+<body>
+<header><h1>Caixa de entrada · Ly Tech</h1><span>Atendimentos humanos</span></header>
+<main>
+  <aside><div class="aside-title">Conversas pendentes <span id="count">0</span></div><div id="list"></div></aside>
+  <section id="panel"><div id="empty">Selecione uma conversa para ver o histórico e responder.</div>
+    <div id="detail">
+      <div class="toolbar"><div><strong id="contact"></strong><span id="channel" class="pill"></span></div>
+        <div><button id="resume">Devolver ao bot</button> <button id="close" class="close">Encerrar</button></div>
+      </div>
+      <section id="messages" aria-live="polite"></section>
+      <form id="reply-form"><input id="reply" maxlength="2000" placeholder="Escreva sua resposta..." autocomplete="off"><button>Enviar</button></form>
+    </div>
+  </section>
+</main>
+<script>
+  const list = document.querySelector('#list');
+  const messages = document.querySelector('#messages');
+  const detail = document.querySelector('#detail');
+  const empty = document.querySelector('#empty');
+  let selectedId = null;
+  let seenIds = new Set();
+  let conversations = [];
+  async function api(path, options) {
+    const response = await fetch(path, { ...options, headers: { 'Content-Type':'application/json', ...(options?.headers || {}) } });
+    const data = response.status === 204 ? null : await response.json();
+    if (!response.ok) throw new Error(data?.detail || 'Falha ao acessar atendimento.');
+    return data;
+  }
+  function renderList() {
+    document.querySelector('#count').textContent = conversations.length;
+    list.replaceChildren();
+    conversations.forEach(item => {
+      const button = document.createElement('button');
+      button.className = 'conversation' + (item.session_id === selectedId ? ' selected' : '');
+      const title = item.external_user_id || item.session_id.slice(0, 8);
+      button.innerHTML = `<strong>${escapeHtml(title)} · ${escapeHtml(item.canal)}</strong><small>${escapeHtml(item.ultima_mensagem || 'Nova conversa')}</small><span class="pill">${item.status === 'aguardando_atendente' ? 'Aguardando' : 'Em atendimento'}</span>`;
+      button.onclick = () => openConversation(item.session_id);
+      list.append(button);
+    });
+  }
+  function escapeHtml(value) { return String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+  async function loadConversations() {
+    try { conversations = await api('/api/equipe/conversas'); renderList(); }
+    catch (error) { if (!list.childElementCount) list.textContent = error.message; }
+  }
+  function addMessage(item) {
+    const bubble = document.createElement('div');
+    bubble.className = `bubble ${item.remetente}`;
+    bubble.textContent = item.mensagem;
+    messages.append(bubble);
+    messages.scrollTop = messages.scrollHeight;
+  }
+  async function openConversation(id) {
+    selectedId = id; seenIds = new Set(); messages.replaceChildren();
+    empty.style.display = 'none'; detail.style.display = 'flex';
+    await refreshMessages(); renderList();
+  }
+  async function refreshMessages() {
+    if (!selectedId) return;
+    try {
+      const history = await api(`/api/equipe/conversas/${encodeURIComponent(selectedId)}`);
+      document.querySelector('#contact').textContent = history.session_id;
+      const conversation = conversations.find(item => item.session_id === selectedId);
+      document.querySelector('#channel').textContent = conversation?.canal || history.status;
+      history.mensagens.forEach(item => { if (!seenIds.has(item.id)) { seenIds.add(item.id); addMessage(item); } });
+    } catch (error) { console.error(error); }
+  }
+  document.querySelector('#reply-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const field = document.querySelector('#reply');
+    const value = field.value.trim();
+    if (!value || !selectedId) return;
+    try { await api(`/api/equipe/conversas/${encodeURIComponent(selectedId)}/mensagens`, { method:'POST', body:JSON.stringify({ mensagem:value }) }); field.value=''; await loadConversations(); await refreshMessages(); }
+    catch (error) { alert(error.message); }
+  });
+  async function action(acao) {
+    if (!selectedId) return;
+    try { await api(`/api/equipe/conversas/${encodeURIComponent(selectedId)}/acao`, { method:'POST', body:JSON.stringify({ acao }) });
+      if (acao === 'fechar') { selectedId = null; detail.style.display='none'; empty.style.display='block'; }
+      await loadConversations();
+    } catch (error) { alert(error.message); }
+  }
+  document.querySelector('#close').onclick = () => action('fechar');
+  document.querySelector('#resume').onclick = () => action('retomar_bot');
+  loadConversations();
+  setInterval(loadConversations, 3000);
+  setInterval(refreshMessages, 2500);
+</script>
+</body>
+</html>

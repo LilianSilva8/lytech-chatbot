@@ -180,6 +180,13 @@ def responder(db: Session, session_id: str, mensagem: str, mensagem_usuario_ja_s
     else:
         fluxo = _fluxo_da_etapa(etapa)
         perguntas = fluxo.PERGUNTAS if fluxo else []
+        if fluxo and getattr(fluxo, "PERGUNTAS_LEGADAS", None):
+            etapas_legadas = {"lead_tipo_projeto", "lead_empresa"}
+            usa_fluxo_legado = etapa in etapas_legadas or any(
+                campo in dados for campo in ("lead_tipo_projeto", "lead_empresa")
+            )
+            if usa_fluxo_legado:
+                perguntas = fluxo.PERGUNTAS_LEGADAS
         etapas = [codigo for codigo, _ in perguntas]
         if etapa not in etapas:
             conversa.etapa, conversa.dados = "menu", "{}"

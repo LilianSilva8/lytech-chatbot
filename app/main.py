@@ -7,6 +7,11 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 from sqlalchemy.orm import Session
 
+from app.config import carregar_arquivo_env
+
+# Carrega o .env antes de inicializar o banco e os demais módulos.
+carregar_arquivo_env()
+
 from app import models
 from app.agent_auth import exigir_atendente
 from app.database import get_db, init_database

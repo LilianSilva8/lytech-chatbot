@@ -92,7 +92,7 @@ def enviar_mensagem(canal: str, recipient: str | None, texto: str) -> str | None
     if canal == "instagram":
         token = os.getenv("INSTAGRAM_ACCESS_TOKEN", "").strip().strip('"').strip('\' ')
         account_id = os.getenv("INSTAGRAM_ACCOUNT_ID", "")
-        base = os.getenv("INSTAGRAM_GRAPH_BASE_URL", "https://graph.instagram.com").rstrip("/")
+        base = "https://graph.facebook.com"
         if not token or not account_id:
             raise MetaAPIError("Configure INSTAGRAM_ACCESS_TOKEN e INSTAGRAM_ACCOUNT_ID.")
         url = f"{base}/{version}/{account_id}/messages"

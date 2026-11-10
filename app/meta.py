@@ -90,7 +90,7 @@ def enviar_mensagem(canal: str, recipient: str | None, texto: str) -> str | None
         messages = result.get("messages", [])
         return messages[0].get("id") if messages else None
     if canal == "instagram":
-        token = os.getenv("INSTAGRAM_ACCESS_TOKEN", "")
+        token = os.getenv("INSTAGRAM_ACCESS_TOKEN", "").strip().strip('"').strip('\' ')
         account_id = os.getenv("INSTAGRAM_ACCOUNT_ID", "")
         base = os.getenv("INSTAGRAM_GRAPH_BASE_URL", "https://graph.instagram.com").rstrip("/")
         if not token or not account_id:
